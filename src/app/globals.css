@@ -195,6 +195,14 @@ a:hover {
   cursor: not-allowed;
 }
 
+a.btn {
+  text-decoration: none;
+}
+
+a.btn:hover {
+  text-decoration: none;
+}
+
 .btn-link {
   background: none;
   border: none;
@@ -265,6 +273,74 @@ a:hover {
   margin-top: 0.6rem;
   color: var(--ink-3);
   font-size: 0.78rem;
+}
+
+.hero__links {
+  display: flex;
+  justify-content: center;
+  margin: -0.4rem 0 1.25rem;
+}
+
+.leaderboard-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 0.85rem;
+  font-weight: 700;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.leaderboard-link:hover {
+  text-decoration: none;
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-tint);
+}
+
+/* کلید کشویی جنسیت (زن / مرد) در فرم شروع */
+.sex-toggle {
+  display: flex;
+  gap: 0.25rem;
+  padding: 3px;
+  border: 1px solid #cfd4da;
+  border-radius: var(--r-sm);
+  background: #f1f3f5;
+}
+
+.sex-toggle__btn {
+  flex: 1;
+  min-height: 38px;
+  padding: 0.35rem 0.7rem;
+  border: none;
+  border-radius: calc(var(--r-sm) - 3px);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.sex-toggle__btn--on {
+  background: var(--accent);
+  color: #fff;
+}
+
+.sex-toggle__btn:not(.sex-toggle__btn--on):hover:not(:disabled) {
+  background: var(--accent-tint);
+  color: var(--ink);
+}
+
+.sex-toggle__btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 /* ---------------- عنوان بخش‌ها ---------------- */
@@ -1388,6 +1464,17 @@ a:hover {
   font-size: 0.9rem;
   font-weight: 600;
   margin-bottom: 1.6rem;
+}
+
+.result__leaderboard {
+  color: var(--accent-deep);
+  background: var(--accent-tint);
+  border-radius: var(--r-sm);
+  padding: 0.55rem 0.9rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.9;
+  margin-bottom: 1rem;
 }
 
 .result__actions {
@@ -2955,6 +3042,168 @@ a:hover {
 
 .review-admin__hint {
   grid-column: 1 / -1;
+}
+
+/* ---------------- جدول برترین‌ها ---------------- */
+
+.leaderboard {
+  max-width: 760px;
+}
+
+.leaderboard__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.4rem;
+  padding-bottom: 1.2rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.leaderboard__kicker {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 0.2rem;
+}
+
+.leaderboard__title {
+  font-size: clamp(1.5rem, 4vw, 2.1rem);
+  font-weight: 800;
+  line-height: 1.6;
+}
+
+.leaderboard__lead {
+  color: var(--ink-2);
+  font-size: 0.85rem;
+  line-height: 1.9;
+  margin-top: 0.35rem;
+  max-width: 48ch;
+}
+
+.leaderboard__table-wrap {
+  overflow-x: auto;
+}
+
+.leaderboard__table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.leaderboard__table th {
+  text-align: right;
+  font-size: 0.78rem;
+  color: var(--ink-3);
+  font-weight: 700;
+  padding: 0.8rem 1.1rem;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.leaderboard__table td {
+  padding: 0.75rem 1.1rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  font-size: 0.9rem;
+}
+
+.leaderboard__table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.leaderboard__table tbody tr:nth-child(even) {
+  background: rgba(25, 40, 62, 0.018);
+}
+
+.leaderboard__rank {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 0.3rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-weight: 800;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+.leaderboard__rank--top {
+  color: #fff;
+  border-color: transparent;
+}
+
+.leaderboard__rank--1 {
+  background: #a9791c;
+}
+
+.leaderboard__rank--2 {
+  background: #6b7280;
+}
+
+.leaderboard__rank--3 {
+  background: #a05a2c;
+}
+
+.leaderboard__username {
+  font-weight: 700;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.leaderboard__score {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.6;
+}
+
+.leaderboard__score b {
+  font-size: 1.05rem;
+  color: var(--accent);
+}
+
+.leaderboard__score small {
+  font-size: 0.72rem;
+  color: var(--ink-3);
+}
+
+.leaderboard__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 2.5rem 1rem;
+  text-align: center;
+  color: var(--ink-2);
+}
+
+.leaderboard__empty > span {
+  font-size: 2rem;
+}
+
+.leaderboard__note {
+  margin-top: 1rem;
+  color: var(--ink-3);
+  font-size: 0.78rem;
+  line-height: 1.9;
+  text-align: center;
+}
+
+@media (max-width: 560px) {
+  .leaderboard__head {
+    flex-direction: column;
+  }
+
+  .leaderboard__head .btn {
+    width: 100%;
+  }
+
+  .leaderboard__table th,
+  .leaderboard__table td {
+    padding: 0.65rem 0.75rem;
+  }
 }
 
 /* گوشی در حالت افقی: ارتفاع کم است، تصویر هم کوتاه‌تر می‌شود */

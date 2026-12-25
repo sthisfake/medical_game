@@ -1,4 +1,11 @@
-import type { Question, Stage, StageInput, QuestionInput } from '../types'
+import type {
+  LeaderboardEntry,
+  LeaderboardInput,
+  Question,
+  Stage,
+  StageInput,
+  QuestionInput,
+} from '../types'
 
 /* ------------------------------------------------------------------ */
 /* لایهٔ دسترسی به داده — فقط در سمت سرور (Node.js) قابل استفاده است  */
@@ -52,6 +59,8 @@ interface Backend {
   getUpload(uploadId: number): Promise<StoredUpload | null>
   getSetting(key: string): Promise<string | null>
   setSetting(key: string, value: string): Promise<void>
+  upsertLeaderboard(input: LeaderboardInput): Promise<LeaderboardEntry>
+  listLeaderboard(limit: number): Promise<LeaderboardEntry[]>
 }
 
 let implPromise: Promise<unknown> | null = null
@@ -152,4 +161,14 @@ export async function getSetting(key: string): Promise<string | null> {
 
 export async function setSetting(key: string, value: string): Promise<void> {
   return (await impl()).setSetting(key, value)
+}
+
+/* -------------------------- جدول برترین‌ها -------------------------- */
+
+export async function upsertLeaderboard(input: LeaderboardInput): Promise<LeaderboardEntry> {
+  return (await impl()).upsertLeaderboard(input)
+}
+
+export async function listLeaderboard(limit: number): Promise<LeaderboardEntry[]> {
+  return (await impl()).listLeaderboard(limit)
 }

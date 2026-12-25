@@ -288,35 +288,89 @@ try {
     return false
   }
 
-  /* ---------------- صفحهٔ شروع: نام و نام خانوادگی ---------------- */
+  /* ---------------- صفحهٔ شروع: مشخصات کاربر ---------------- */
   await cdp.send('Page.navigate', { url: BASE + '/' })
   await waitFor(() => cdp.eval(`!!document.querySelector('.hero__form')`))
+  check(
+    'start screen has a link to the leaderboard',
+    await cdp.eval(
+      `!!document.querySelector('a[href="/leaderboard"]') && document.querySelector('a[href="/leaderboard"]').textContent.includes('جدول برترین')`,
+    ),
+  )
 
   const startDisabled = await cdp.eval(`(() => {
     const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('شروع آزمون'));
     return b ? b.disabled : null })()`)
-  check('start button is disabled before the name is entered', startDisabled === true)
+  check('start button is disabled before the form is complete', startDisabled === true)
 
-  // پر کردن نام و نام خانوادگی با ورودی واقعی
+  // پر کردن نام، نام خانوادگی، نام کاربری با ورودی واقعی
   const typedFirst = await typeInto('.hero__form input[autocomplete="given-name"]', 'سارا')
   const typedLast = await typeInto('.hero__form input[autocomplete="family-name"]', 'محمدی')
   check(
-    'both name fields accept real typing',
+    'name and surname fields accept real typing',
     typedFirst && typedLast,
     `first=${typedFirst} last=${typedLast}`,
   )
+
+  // هنوز نام کاربری/جنسیت/سن پر نشده: دکمه باید غیرفعال بماند
+  const stillDisabled = await cdp.eval(`(() => {
+    const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('شروع آزمون'));
+    return b ? b.disabled : null })()`)
+  check('start stays disabled while required fields are missing', stillDisabled === true)
+
+  const typedUsername = await typeInto('.hero__form input[name="username"]', 'e2e_sara')
+  check('username field accepts real typing', typedUsername)
+
+  // کلید جنسیت: فقط زن/مرد و به‌صورت تغییر حالت
+  const clickedMale = await cdp.clickButton('مرد')
+  await sleep(200)
+  const maleOn = await cdp.eval(
+    `document.querySelectorAll('.sex-toggle__btn')[1]?.getAttribute('aria-checked') === 'true'`,
+  )
+  const clickedFemale = await cdp.clickButton('زن')
+  await sleep(200)
+  const femaleOn = await cdp.eval(
+    `document.querySelectorAll('.sex-toggle__btn')[0]?.getAttribute('aria-checked') === 'true' &&
+     document.querySelectorAll('.sex-toggle__btn')[1]?.getAttribute('aria-checked') === 'false'`,
+  )
+  check(
+    'sex toggle switches between male and female only',
+    clickedMale && clickedFemale && maleOn && femaleOn,
+    `male=${maleOn} female=${femaleOn}`,
+  )
+
+  // سن: فقط رقم پذیرفته می‌شود (حرف درج‌شده حذف می‌شود)
+  const ageBox = JSON.parse(
+    await cdp.eval(`(() => {
+      const el = document.querySelector('.hero__form input[name="age"]');
+      el.scrollIntoView({ block: 'center' });
+      const r = el.getBoundingClientRect();
+      return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }) })()`),
+  )
+  await cdp.clickAt(ageBox.x, ageBox.y)
+  await sleep(220)
+  await cdp.send('Input.insertText', { text: '2a2' })
+  await sleep(220)
+  const ageValue = await cdp.eval(`document.querySelector('.hero__form input[name="age"]').value`)
+  check('age field accepts digits only and strips letters', ageValue === '22', ageValue)
 
   const typed = JSON.parse(
     await cdp.eval(`(() => {
       const f = document.querySelector('.hero__form input[autocomplete="given-name"]');
       const l = document.querySelector('.hero__form input[autocomplete="family-name"]');
+      const u = document.querySelector('.hero__form input[name="username"]');
+      const a = document.querySelector('.hero__form input[name="age"]');
       const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('شروع آزمون'));
-      return JSON.stringify({ first: f.value, last: l.value, disabled: b.disabled }) })()`),
+      return JSON.stringify({ first: f.value, last: l.value, user: u.value, age: a.value, disabled: b.disabled }) })()`),
   )
   check(
-    'name fields accept typing and enable the start button',
-    typed.first === 'سارا' && typed.last === 'محمدی' && typed.disabled === false,
-    `${typed.first} ${typed.last} | disabled=${typed.disabled}`,
+    'all required fields are filled and enable the start button',
+    typed.first === 'سارا' &&
+      typed.last === 'محمدی' &&
+      typed.user === 'e2e_sara' &&
+      typed.age === '22' &&
+      typed.disabled === false,
+    `${typed.first} ${typed.last} ${typed.user} ${typed.age} | disabled=${typed.disabled}`,
   )
 
   await cdp.clickButton('شروع آزمون')
@@ -475,6 +529,13 @@ try {
   const payload = submitRequests[0]?.postData ? JSON.parse(submitRequests[0].postData) : null
   check('payload carries the typed name', payload?.student?.firstName === 'سارا' && payload?.student?.lastName === 'محمدی')
   check(
+    'payload carries username, sex and numeric age',
+    payload?.student?.username === 'e2e_sara' &&
+      payload?.student?.sex === 'female' &&
+      payload?.student?.age === 22,
+    JSON.stringify(payload?.student),
+  )
+  check(
     `payload carries one row per question (${totalQuestions})`,
     payload?.answers?.length === totalQuestions,
     `${payload?.answers?.length}`,
@@ -533,6 +594,24 @@ try {
     JSON.stringify(responseBody),
   )
   check('server reported the attempt as not sent', responseBody?.sent === false)
+
+  /* ---------------- جدول برترین‌ها پس از پایان آزمون ---------------- */
+  const finalLeaderboard = await api('/api/leaderboard')
+  const finalEntry = finalLeaderboard.entries?.find((e) => e.username === 'e2e_sara')
+  const currentScore = Math.round(
+    (payload.overall.firstTryCorrect / payload.overall.total) * 100,
+  )
+  check(
+    'the finished run updates the leaderboard for the username',
+    !!finalEntry && finalEntry.score >= currentScore && finalEntry.attempts >= 1,
+    JSON.stringify(finalEntry),
+  )
+  check(
+    'final screen shows the leaderboard link',
+    await cdp.eval(
+      `!!document.querySelector('a[href="/leaderboard"]') && document.querySelector('.result').textContent.includes('جدول برترین')`,
+    ),
+  )
 
   /* ---------------- اجرای نیمه‌کاره هیچ ایمیلی نمی‌فرستد ---------------- */
   await cdp.clickButton('بازگشت به صفحهٔ نخست')

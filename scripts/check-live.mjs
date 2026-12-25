@@ -237,7 +237,13 @@ if (all.length > 0) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      student: { firstName: 'بازبینی', lastName: 'خودکار' },
+      student: {
+        firstName: 'بازبینی',
+        lastName: 'خودکار',
+        username: 'check_live_user',
+        sex: 'female',
+        age: 22,
+      },
       runId: `check-live-${Date.now()}`,
       overall: { total: 1, firstTryCorrect: 1, secondTryCorrect: 0, mistakes: 0, timedOut: 0 },
       stages: [],
@@ -249,6 +255,39 @@ if (all.length > 0) {
     'کارنامه با شناسهٔ سؤال ناشناخته رد می‌شود',
     submitUnknown.status === 400,
     `HTTP ${submitUnknown.status}`,
+  )
+
+  /* ---- جدول برترین‌ها: فقط خواندنی و عمومی ---- */
+  const leaderboardRes = await fetch(`${base}/api/leaderboard`)
+  let leaderboardBody = null
+  try {
+    leaderboardBody = await leaderboardRes.json()
+  } catch {
+    leaderboardBody = null
+  }
+  check(
+    'جدول برترین‌ها عمومی است و فهرست برمی‌گرداند',
+    leaderboardRes.status === 200 && Array.isArray(leaderboardBody?.entries),
+    `HTTP ${leaderboardRes.status}`,
+  )
+  const leaderboardPrivacy = (leaderboardBody?.entries ?? []).every(
+    (e) => e && typeof e.username === 'string' && typeof e.score === 'number' && !('age' in e) && !('sex' in e) && !('firstName' in e),
+  )
+  check('پاسخ عمومی جدول برترین‌ها اطلاعات خصوصی را نشان نمی‌دهد', leaderboardPrivacy)
+
+  const leaderboardPage = await fetch(`${base}/leaderboard`)
+  const leaderboardPageText = await leaderboardPage.text()
+  check(
+    'صفحهٔ جدول برترین‌ها عمومی است',
+    leaderboardPage.status === 200 && leaderboardPageText.includes('جدول برترین‌ها'),
+    `HTTP ${leaderboardPage.status}`,
+  )
+  const homePage = await fetch(`${base}/`)
+  const homePageText = await homePage.text()
+  check(
+    'پیوند جدول برترین‌ها در صفحهٔ اصلی هست',
+    homePage.status === 200 && homePageText.includes('/leaderboard'),
+    `HTTP ${homePage.status}`,
   )
 }
 

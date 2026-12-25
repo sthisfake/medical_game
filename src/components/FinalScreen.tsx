@@ -1,19 +1,30 @@
 import { toFa } from '../lib/format'
-import type { StageStats } from '../types'
+import { computeGlobalScore } from '../lib/leaderboard'
+import type { LeaderboardEntry, StageStats } from '../types'
 import { Button } from './ui'
 
 interface FinalScreenProps {
   overall: StageStats
+  /** نام کاربری ثبت‌شده در جدول برترین‌ها */
+  username: string
   /** آیا کارنامه با ایمیل به مسئول آزمون فرستاده شد */
   mailSent?: boolean
+  /** ردیف به‌روزشدهٔ کاربر در جدول برترین‌ها (اگر ثبت شده باشد) */
+  leaderboardEntry?: LeaderboardEntry | null
   onRestart: () => void
   onHome: () => void
 }
 
 /** صفحهٔ پایان: پس از گذراندن موفق همهٔ مراحل */
-export function FinalScreen({ overall, mailSent = false, onRestart, onHome }: FinalScreenProps) {
-  const pct =
-    overall.total > 0 ? Math.round((overall.firstTryCorrect / overall.total) * 100) : 0
+export function FinalScreen({
+  overall,
+  username,
+  mailSent = false,
+  leaderboardEntry = null,
+  onRestart,
+  onHome,
+}: FinalScreenProps) {
+  const pct = computeGlobalScore(overall)
 
   return (
     <div className="screen screen--result">
@@ -50,14 +61,27 @@ export function FinalScreen({ overall, mailSent = false, onRestart, onHome }: Fi
           به‌درستی پاسخ داده شد.
         </p>
 
+        {leaderboardEntry && (
+          <p className="result__leaderboard">
+            <span aria-hidden="true">🏆</span> امتیاز شما با نام کاربری «{leaderboardEntry.username}»
+            در جدول برترین‌ها ثبت شد — رتبهٔ {toFa(leaderboardEntry.rank)} با{' '}
+            {toFa(leaderboardEntry.score)}٪
+          </p>
+        )}
+
         {mailSent && (
           <p className="result__mail">✓ کارنامهٔ شما برای مسئول آزمون ایمیل شد.</p>
         )}
+
+        <p className="result__rule-note">نام کاربری ثبت‌شده: {username || '—'}</p>
 
         <div className="result__actions result__actions--row">
           <Button onClick={onRestart} className="btn--lg">
             شروع مجدد آزمون
           </Button>
+          <a className="btn btn--ghost" href="/leaderboard">
+            مشاهدهٔ جدول برترین‌ها
+          </a>
           <Button variant="ghost" onClick={onHome}>
             بازگشت به صفحهٔ نخست
           </Button>

@@ -215,13 +215,57 @@ export interface AnswerLogEntry {
   attempts: number
 }
 
+/** جنسیت دانشجو — فقط یکی از این دو مقدار */
+export type Sex = 'male' | 'female'
+
 /**
- * نام و نام خانوادگیِ کاربر — فقط در حافظهٔ همان اجرا نگه داشته می‌شود و
- * هیچ‌جا (نه دیتابیس، نه فایل) ذخیره نمی‌شود؛ فقط در ایمیل نتیجه می‌آید.
+ * اطلاعات دانشجو برای کارنامهٔ پایان آزمون و جدول برترین‌ها.
+ * همهٔ فیلدها الزامی‌اند (اعتبارسنجی در کلاینت و سرور).
  */
 export interface StudentName {
   firstName: string
   lastName: string
+  /** نام کاربری یکتا در جدول برترین‌ها */
+  username: string
+  sex: Sex
+  /** سن — عدد صحیح ۱ تا ۱۲۰ */
+  age: number
+}
+
+/** حالت فرم صفحهٔ شروع (سن پیش از ارسال به‌صورت رشتهٔ رقمی نگه داشته می‌شود) */
+export interface StudentForm {
+  firstName: string
+  lastName: string
+  username: string
+  sex: Sex | ''
+  age: string
+}
+
+/** یک ردیف جدول برترین‌ها (خروجی عمومی — بدون نام/سن/جنسیت) */
+export interface LeaderboardEntry {
+  rank: number
+  username: string
+  /** امتیاز کلی: درصد پاسخ‌های درست در تلاش اول (۰ تا ۱۰۰) */
+  score: number
+  total: number
+  firstTryCorrect: number
+  secondTryCorrect: number
+  mistakes: number
+  timedOut: number
+  /** تعداد بارهایی که این نام کاربری آزمون را کامل کرده است */
+  attempts: number
+  /** زمان ثبت بهترین امتیاز (ISO) */
+  finishedAt: string
+}
+
+/** ورودی ثبت/به‌روزرسانی جدول برترین‌ها */
+export interface LeaderboardInput {
+  username: string
+  firstName: string
+  lastName: string
+  sex: Sex
+  age: number
+  overall: StageStats
 }
 
 /** جمع‌بندی یک مرحله در کارنامه */
@@ -248,6 +292,8 @@ export interface SubmitResponse {
   ok: boolean
   sent: boolean
   reason?: string
+  /** ردیف به‌روزشدهٔ این نام کاربری در جدول برترین‌ها */
+  leaderboard?: LeaderboardEntry
 }
 
 /** پاسخ /api/settings (فقط برای مدیر) */

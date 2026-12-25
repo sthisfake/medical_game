@@ -1,10 +1,21 @@
 import { neon } from '@neondatabase/serverless'
-import type { AnswerZone, ExplanationMode, ImageLabel, ImageText, Question, Stage } from '../types'
+import type {
+  AnswerZone,
+  ExplanationMode,
+  ImageLabel,
+  ImageText,
+  LeaderboardEntry,
+  LeaderboardInput,
+  Question,
+  Stage,
+} from '../types'
 import { parseExplanationMode, DEFAULT_EXPLANATION_MODE } from './explanation'
 import { demoImageBytes, demoStage, demoSkeletonStages } from './seed-content'
 import { parseLabels, serializeLabels } from './labels'
 import { parseImageTexts, serializeImageTexts } from './image-texts'
 import { DEFAULT_REVIEW_SECONDS } from './review'
+import { clampLeaderboardLimit, computeGlobalScore } from './leaderboard'
+import { usernameKeyOf } from './player'
 
 /* ------------------------------------------------------------------ */
 /* بک‌اند PostgreSQL — برای Vercel با Neon                             */
@@ -166,6 +177,28 @@ const DDL: string[] = [
      key   TEXT PRIMARY KEY,
      value TEXT NOT NULL
    )`,
+  // جدول کاملاً تازهٔ برترین‌ها — هیچ جدول/سطر موجودی تغییر نمی‌کند.
+  `CREATE TABLE IF NOT EXISTS leaderboard (
+     id                 BIGSERIAL PRIMARY KEY,
+     username           TEXT    NOT NULL,
+     username_key       TEXT    NOT NULL UNIQUE,
+     first_name         TEXT    NOT NULL DEFAULT '',
+     last_name          TEXT    NOT NULL DEFAULT '',
+     sex                TEXT    NOT NULL DEFAULT '',
+     age                INTEGER NOT NULL DEFAULT 0,
+     score              INTEGER NOT NULL DEFAULT 0,
+     total              INTEGER NOT NULL DEFAULT 0,
+     first_try_correct  INTEGER NOT NULL DEFAULT 0,
+     second_try_correct INTEGER NOT NULL DEFAULT 0,
+     mistakes           INTEGER NOT NULL DEFAULT 0,
+     timed_out          INTEGER NOT NULL DEFAULT 0,
+     attempts           INTEGER NOT NULL DEFAULT 1,
+     finished_at        TEXT    NOT NULL,
+     created_at         TEXT    NOT NULL,
+     updated_at         TEXT    NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_leaderboard_rank
+     ON leaderboard(score DESC, first_try_correct DESC, finished_at ASC, id ASC)`,
 ]
 
 async function ensureSchema(): Promise<void> {
@@ -714,4 +747,127 @@ export async function setSetting(key: string, value: string): Promise<void> {
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
     [key, value],
   )
+}
+
+/* ------------------------------------------------------------------ */
+/* جدول برترین‌ها — جدول تازه؛ فقط ردیف‌های خودِ همین جدول نوشته می‌شوند */
+/* ------------------------------------------------------------------ */
+
+interface DbLeaderboardRow {
+  id: number
+  username: string
+  username_key: string
+  first_name: string
+  last_name: string
+  sex: string
+  age: number
+  score: number
+  total: number
+  first_try_correct: number
+  second_try_correct: number
+  mistakes: number
+  timed_out: number
+  attempts: number
+  finished_at: string
+  created_at: string
+  updated_at: string
+  rank_pos?: number | string
+}
+
+const LEADERBOARD_ORDER = `score DESC, first_try_correct DESC, finished_at ASC, id ASC`
+
+function rowToLeaderboardEntry(row: DbLeaderboardRow): LeaderboardEntry {
+  return {
+    rank: Number(row.rank_pos ?? 0),
+    username: row.username,
+    score: Number(row.score),
+    total: Number(row.total),
+    firstTryCorrect: Number(row.first_try_correct),
+    secondTryCorrect: Number(row.second_try_correct),
+    mistakes: Number(row.mistakes),
+    timedOut: Number(row.timed_out),
+    attempts: Number(row.attempts),
+    finishedAt: row.finished_at,
+  }
+}
+
+/**
+ * ثبت یا به‌روزرسانی اتمیک ردیف یک نام کاربری (ON CONFLICT روی username_key).
+ * بهترین امتیاز نگه داشته می‌شود؛ تعداد تلاش‌ها بالا می‌رود.
+ */
+export async function upsertLeaderboard(input: LeaderboardInput): Promise<LeaderboardEntry> {
+  const username = input.username.trim()
+  const usernameKey = usernameKeyOf(username)
+  const score = computeGlobalScore(input.overall)
+  const now = new Date().toISOString()
+
+  const better = `(EXCLUDED.score > leaderboard.score OR (EXCLUDED.score = leaderboard.score AND EXCLUDED.first_try_correct > leaderboard.first_try_correct))`
+
+  const rows = await q<{ id: number }>(
+    `INSERT INTO leaderboard
+       (username, username_key, first_name, last_name, sex, age,
+        score, total, first_try_correct, second_try_correct, mistakes, timed_out,
+        attempts, finished_at, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $14, $15)
+     ON CONFLICT (username_key) DO UPDATE SET
+       username = EXCLUDED.username,
+       first_name = EXCLUDED.first_name,
+       last_name = EXCLUDED.last_name,
+       sex = EXCLUDED.sex,
+       age = EXCLUDED.age,
+       attempts = leaderboard.attempts + 1,
+       score = CASE WHEN ${better} THEN EXCLUDED.score ELSE leaderboard.score END,
+       total = CASE WHEN ${better} THEN EXCLUDED.total ELSE leaderboard.total END,
+       first_try_correct = CASE WHEN ${better} THEN EXCLUDED.first_try_correct ELSE leaderboard.first_try_correct END,
+       second_try_correct = CASE WHEN ${better} THEN EXCLUDED.second_try_correct ELSE leaderboard.second_try_correct END,
+       mistakes = CASE WHEN ${better} THEN EXCLUDED.mistakes ELSE leaderboard.mistakes END,
+       timed_out = CASE WHEN ${better} THEN EXCLUDED.timed_out ELSE leaderboard.timed_out END,
+       finished_at = CASE WHEN ${better} THEN EXCLUDED.finished_at ELSE leaderboard.finished_at END,
+       updated_at = EXCLUDED.updated_at
+     RETURNING id`,
+    [
+      username,
+      usernameKey,
+      input.firstName,
+      input.lastName,
+      input.sex,
+      input.age,
+      score,
+      input.overall.total,
+      input.overall.firstTryCorrect,
+      input.overall.secondTryCorrect,
+      input.overall.mistakes,
+      input.overall.timedOut,
+      now,
+      now,
+      now,
+    ],
+  )
+  const id = Number(rows[0].id)
+
+  const ranked = await q<DbLeaderboardRow>(
+    `SELECT * FROM (
+       SELECT leaderboard.*,
+              ROW_NUMBER() OVER (ORDER BY ${LEADERBOARD_ORDER}) AS rank_pos
+       FROM leaderboard
+     ) ranked
+     WHERE id = $1`,
+    [id],
+  )
+  return rowToLeaderboardEntry(ranked[0])
+}
+
+export async function listLeaderboard(limit: number): Promise<LeaderboardEntry[]> {
+  const max = clampLeaderboardLimit(limit)
+  const rows = await q<DbLeaderboardRow>(
+    `SELECT * FROM (
+       SELECT leaderboard.*,
+              ROW_NUMBER() OVER (ORDER BY ${LEADERBOARD_ORDER}) AS rank_pos
+       FROM leaderboard
+     ) ranked
+     ORDER BY ${LEADERBOARD_ORDER}
+     LIMIT $1`,
+    [max],
+  )
+  return rows.map(rowToLeaderboardEntry)
 }

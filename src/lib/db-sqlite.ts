@@ -1,12 +1,23 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { AnswerZone, ExplanationMode, ImageLabel, ImageText, Question, Stage } from '../types'
+import type {
+  AnswerZone,
+  ExplanationMode,
+  ImageLabel,
+  ImageText,
+  LeaderboardEntry,
+  LeaderboardInput,
+  Question,
+  Stage,
+} from '../types'
 import { parseExplanationMode, DEFAULT_EXPLANATION_MODE } from './explanation'
 import { demoImageBytes, demoStage, demoSkeletonStages } from './seed-content'
 import { parseLabels, serializeLabels } from './labels'
 import { parseImageTexts, serializeImageTexts } from './image-texts'
 import { DEFAULT_REVIEW_SECONDS } from './review'
+import { clampLeaderboardLimit, computeGlobalScore } from './leaderboard'
+import { usernameKeyOf } from './player'
 
 /* ------------------------------------------------------------------ */
 /* بک‌اند SQLite (محلی) — فقط وقتی DATABASE_URL تنظیم نشده استفاده می‌شود */
@@ -120,6 +131,30 @@ function openDb(): DatabaseSync {
       key   TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+
+    -- جدول برترین‌ها — جدول کاملاً تازه؛ هیچ جدول/سطر موجودی تغییر نمی‌کند.
+    -- username_key یکتاست تا هر نام کاربری فقط یک ردیف داشته باشد.
+    CREATE TABLE IF NOT EXISTS leaderboard (
+      id                INTEGER PRIMARY KEY AUTOINCREMENT,
+      username          TEXT    NOT NULL,
+      username_key      TEXT    NOT NULL UNIQUE,
+      first_name        TEXT    NOT NULL DEFAULT '',
+      last_name         TEXT    NOT NULL DEFAULT '',
+      sex               TEXT    NOT NULL DEFAULT '',
+      age               INTEGER NOT NULL DEFAULT 0,
+      score             INTEGER NOT NULL DEFAULT 0,
+      total             INTEGER NOT NULL DEFAULT 0,
+      first_try_correct INTEGER NOT NULL DEFAULT 0,
+      second_try_correct INTEGER NOT NULL DEFAULT 0,
+      mistakes          INTEGER NOT NULL DEFAULT 0,
+      timed_out         INTEGER NOT NULL DEFAULT 0,
+      attempts          INTEGER NOT NULL DEFAULT 1,
+      finished_at       TEXT    NOT NULL,
+      created_at        TEXT    NOT NULL,
+      updated_at        TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_leaderboard_rank
+      ON leaderboard(score DESC, first_try_correct DESC, finished_at ASC, id ASC);
   `)
 
   // ارتقای دیتابیس‌های قدیمی: ستون‌های انواع جدید سؤال
@@ -689,6 +724,180 @@ export function setSetting(key: string, value: string): void {
     `INSERT INTO meta (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
   ).run(key, value)
+}
+
+/* ------------------------------------------------------------------ */
+/* جدول برترین‌ها — جدول تازه؛ فقط ردیف‌های خودِ همین جدول نوشته می‌شوند */
+/* ------------------------------------------------------------------ */
+
+interface DbLeaderboardRow {
+  id: number
+  username: string
+  username_key: string
+  first_name: string
+  last_name: string
+  sex: string
+  age: number
+  score: number
+  total: number
+  first_try_correct: number
+  second_try_correct: number
+  mistakes: number
+  timed_out: number
+  attempts: number
+  finished_at: string
+  created_at: string
+  updated_at: string
+  rank_pos?: number
+}
+
+function rowToLeaderboardEntry(row: DbLeaderboardRow): LeaderboardEntry {
+  return {
+    rank: Number(row.rank_pos ?? 0),
+    username: row.username,
+    score: Number(row.score),
+    total: Number(row.total),
+    firstTryCorrect: Number(row.first_try_correct),
+    secondTryCorrect: Number(row.second_try_correct),
+    mistakes: Number(row.mistakes),
+    timedOut: Number(row.timed_out),
+    attempts: Number(row.attempts),
+    finishedAt: row.finished_at,
+  }
+}
+
+const LEADERBOARD_ORDER = `score DESC, first_try_correct DESC, finished_at ASC, id ASC`
+
+/**
+ * ثبت یا به‌روزرسانی ردیف یک نام کاربری.
+ * هر نام کاربری فقط یک ردیف دارد؛ بهترین امتیاز (و آمار همان اجرا) نگه
+ * داشته می‌شود و تعداد تلاش‌ها بالا می‌رود. داخل تراکنش انجام می‌شود و
+ * فقط جدول تازهٔ leaderboard را تغییر می‌دهد.
+ */
+export function upsertLeaderboard(input: LeaderboardInput): LeaderboardEntry {
+  const username = input.username.trim()
+  const usernameKey = usernameKeyOf(username)
+  const score = computeGlobalScore(input.overall)
+  const now = new Date().toISOString()
+
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const existing = db
+      .prepare('SELECT * FROM leaderboard WHERE username_key = ?')
+      .get(usernameKey) as unknown as DbLeaderboardRow | undefined
+
+    let id: number
+    if (!existing) {
+      const res = db
+        .prepare(
+          `INSERT INTO leaderboard
+             (username, username_key, first_name, last_name, sex, age,
+              score, total, first_try_correct, second_try_correct, mistakes, timed_out,
+              attempts, finished_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        )
+        .run(
+          username,
+          usernameKey,
+          input.firstName,
+          input.lastName,
+          input.sex,
+          input.age,
+          score,
+          input.overall.total,
+          input.overall.firstTryCorrect,
+          input.overall.secondTryCorrect,
+          input.overall.mistakes,
+          input.overall.timedOut,
+          now,
+          now,
+          now,
+        )
+      id = Number(res.lastInsertRowid)
+    } else {
+      id = existing.id
+      const better =
+        score > existing.score ||
+        (score === existing.score &&
+          input.overall.firstTryCorrect > existing.first_try_correct)
+      if (better) {
+        db.prepare(
+          `UPDATE leaderboard
+           SET username = ?, first_name = ?, last_name = ?, sex = ?, age = ?,
+               score = ?, total = ?, first_try_correct = ?, second_try_correct = ?,
+               mistakes = ?, timed_out = ?, attempts = attempts + 1,
+               finished_at = ?, updated_at = ?
+           WHERE id = ?`,
+        ).run(
+          username,
+          input.firstName,
+          input.lastName,
+          input.sex,
+          input.age,
+          score,
+          input.overall.total,
+          input.overall.firstTryCorrect,
+          input.overall.secondTryCorrect,
+          input.overall.mistakes,
+          input.overall.timedOut,
+          now,
+          now,
+          id,
+        )
+      } else {
+        // امتیاز بهتر نشده: فقط مشخصات و شمار تلاش‌ها به‌روز می‌شوند
+        db.prepare(
+          `UPDATE leaderboard
+           SET username = ?, first_name = ?, last_name = ?, sex = ?, age = ?,
+               attempts = attempts + 1, updated_at = ?
+           WHERE id = ?`,
+        ).run(
+          username,
+          input.firstName,
+          input.lastName,
+          input.sex,
+          input.age,
+          now,
+          id,
+        )
+      }
+    }
+
+    const ranked = db
+      .prepare(
+        `SELECT * FROM (
+           SELECT leaderboard.*,
+                  ROW_NUMBER() OVER (ORDER BY ${LEADERBOARD_ORDER}) AS rank_pos
+           FROM leaderboard
+         ) WHERE id = ?`,
+      )
+      .get(id) as unknown as DbLeaderboardRow
+    db.exec('COMMIT')
+    return rowToLeaderboardEntry(ranked)
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK')
+    } catch {
+      /* ignore */
+    }
+    throw error
+  }
+}
+
+export function listLeaderboard(limit: number): LeaderboardEntry[] {
+  const max = clampLeaderboardLimit(limit)
+  const rows = db
+    .prepare(
+      `SELECT * FROM (
+         SELECT leaderboard.*,
+                ROW_NUMBER() OVER (ORDER BY ${LEADERBOARD_ORDER}) AS rank_pos
+         FROM leaderboard
+       )
+       ORDER BY ${LEADERBOARD_ORDER}
+       LIMIT ?`,
+    )
+    .all(max) as unknown as DbLeaderboardRow[]
+  return rows.map(rowToLeaderboardEntry)
 }
 
 seedIfEmpty()

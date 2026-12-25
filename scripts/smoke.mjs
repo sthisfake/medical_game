@@ -812,7 +812,13 @@ try {
   const firstQ = all.stages.flatMap((s) => s.questions)[0]
   const s0 = { total: 1, firstTryCorrect: 1, secondTryCorrect: 0, mistakes: 0, timedOut: 0 }
   const submitPayload = (over = {}) => ({
-    student: { firstName: 'آزمون', lastName: 'سنجش' },
+    student: {
+      firstName: 'آزمون',
+      lastName: 'سنجش',
+      username: 'smoke_user',
+      sex: 'female',
+      age: 22,
+    },
     runId: `smoke-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     overall: s0,
     stages: [{ order: 1, title: 'مرحلهٔ آزمایشی', stats: s0 }],
@@ -832,6 +838,92 @@ try {
     'submit is public (400 from validation, not 401)',
     emptySubmit.status === 400,
     emptySubmit.status,
+  )
+
+  // فیلدهای تازه الزامی‌اند: نام کاربری، جنسیت و سن
+  const baseStudent = {
+    firstName: 'آزمون',
+    lastName: 'سنجش',
+    username: 'smoke_invalid',
+    sex: 'female',
+    age: 22,
+  }
+  const missingAge = await post(
+    submitPayload({ student: { ...baseStudent, age: undefined } }),
+  )
+  check('submit rejects missing age (400)', missingAge.status === 400, missingAge.status)
+  const stringAge = await post(submitPayload({ student: { ...baseStudent, age: '22' } }))
+  check('submit rejects non-numeric age (400)', stringAge.status === 400, stringAge.status)
+  const badSex = await post(submitPayload({ student: { ...baseStudent, sex: 'other' } }))
+  check('submit rejects sex other than male/female (400)', badSex.status === 400, badSex.status)
+  const badUsername = await post(
+    submitPayload({ student: { ...baseStudent, username: 'bad user!' } }),
+  )
+  check('submit rejects invalid username (400)', badUsername.status === 400, badUsername.status)
+  const missingUser = await post(
+    submitPayload({ student: { ...baseStudent, username: '' } }),
+  )
+  check('submit rejects missing username (400)', missingUser.status === 400, missingUser.status)
+
+  // جدول برترین‌ها: عمومی است، با هر پایان آزمون به‌روز می‌شود و هر نام
+  // کاربری فقط یک ردیف دارد (بهترین امتیاز نگه داشته می‌شود).
+  const lbInitial = await json('/api/leaderboard')
+  check('leaderboard API is public and lists entries', Array.isArray(lbInitial.entries))
+  const rankUser = `smoke_rank_${Date.now()}`
+  const scoreStudent = { ...baseStudent, username: rankUser }
+  const twoQs = all.stages.flatMap((s) => s.questions).slice(0, 2)
+  const scorePayload = (firstCount, outcomes) =>
+    submitPayload({
+      student: scoreStudent,
+      overall: {
+        total: 2,
+        firstTryCorrect: firstCount,
+        secondTryCorrect: 0,
+        mistakes: 2 - firstCount,
+        timedOut: 0,
+      },
+      answers: twoQs.map((q, i) => ({
+        questionId: q.id,
+        prompt: q.prompt,
+        outcome: outcomes[i],
+        attempts: outcomes[i] === 'first' ? 1 : 2,
+      })),
+    })
+  const firstScore = await (await post(scorePayload(1, ['first', 'wrong']))).json()
+  check(
+    'first finished run is saved to leaderboard with the global score',
+    firstScore.ok === true &&
+      firstScore.leaderboard?.username === rankUser &&
+      firstScore.leaderboard?.score === 50 &&
+      firstScore.leaderboard?.attempts === 1,
+    JSON.stringify(firstScore.leaderboard),
+  )
+  const betterScore = await (await post(scorePayload(2, ['first', 'first']))).json()
+  check(
+    'a better score updates the same unique username row',
+    betterScore.leaderboard?.score === 100 && betterScore.leaderboard?.attempts === 2,
+    JSON.stringify(betterScore.leaderboard),
+  )
+  const worseScore = await (await post(scorePayload(0, ['wrong', 'wrong']))).json()
+  check(
+    'a lower later score does not replace the best score',
+    worseScore.leaderboard?.score === 100 && worseScore.leaderboard?.attempts === 3,
+    JSON.stringify(worseScore.leaderboard),
+  )
+  const lbAfterRank = await json('/api/leaderboard')
+  const rankRows = lbAfterRank.entries.filter(
+    (e) => e.username.toLowerCase() === rankUser.toLowerCase(),
+  )
+  check(
+    'leaderboard has exactly one row per unique username and exposes only public fields',
+    rankRows.length === 1 &&
+      rankRows[0].score === 100 &&
+      rankRows[0].attempts === 3 &&
+      !('firstName' in rankRows[0]) &&
+      !('lastName' in rankRows[0]) &&
+      !('sex' in rankRows[0]) &&
+      !('age' in rankRows[0]),
+    JSON.stringify(rankRows),
   )
 
   const badOutcome = await post(

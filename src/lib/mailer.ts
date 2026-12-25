@@ -1,4 +1,6 @@
 import { toFa } from './format'
+import { computeGlobalScore } from './leaderboard'
+import { SEX_LABEL } from './player'
 import type { AnswerLogEntry, AnswerOutcome, ResultSubmission, StageStats } from '../types'
 
 /* ------------------------------------------------------------------ */
@@ -64,9 +66,9 @@ const OUTCOME_COLOR: Record<AnswerOutcome, string> = {
   timeout: '#6b7280',
 }
 
-/** درصد درستِ تلاش اول */
+/** درصد درستِ تلاش اول (همان امتیاز کلی جدول برترین‌ها) */
 export function scorePercent(overall: StageStats): number {
-  return overall.total > 0 ? Math.round((overall.firstTryCorrect / overall.total) * 100) : 0
+  return computeGlobalScore(overall)
 }
 
 /** تاریخ و ساعت به وقت تهران با تقویم شمسی */
@@ -144,6 +146,9 @@ export function buildResultEmail(sub: ResultSubmission): BuiltEmail {
     <div style="padding:16px 18px">
       <table style="width:100%;border-collapse:collapse;margin-bottom:16px">
         ${summaryRow('نام و نام خانوادگی', esc(name))}
+        ${summaryRow('نام کاربری', esc(sub.student.username))}
+        ${summaryRow('جنسیت', esc(SEX_LABEL[sub.student.sex] ?? sub.student.sex))}
+        ${summaryRow('سن', esc(toFa(sub.student.age)))}
         ${summaryRow('زمان پایان آزمون', esc(when))}
         ${summaryRow(
           'امتیاز نهایی (درست در تلاش اول)',
@@ -197,6 +202,9 @@ export function buildResultEmail(sub: ResultSubmission): BuiltEmail {
 
   const text = `کارنامهٔ آزمون آناتومی صورت
 نام و نام خانوادگی: ${name}
+نام کاربری: ${sub.student.username}
+جنسیت: ${SEX_LABEL[sub.student.sex] ?? sub.student.sex}
+سن: ${toFa(sub.student.age)}
 زمان پایان آزمون: ${when}
 
 امتیاز نهایی (درست در تلاش اول): ${toFa(percent)}٪ — ${toFa(

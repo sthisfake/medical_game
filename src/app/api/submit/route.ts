@@ -1,26 +1,31 @@
 import { NextResponse } from 'next/server'
-import { listStages } from '@/lib/db'
+import { listStages, upsertLeaderboard } from '@/lib/db'
 import { sendResultEmail } from '@/lib/mailer'
+import { isSex, isValidAgeNumber, normalizeUsername, validateUsername } from '@/lib/player'
 import { getNotifyEmail, isValidEmail } from '@/lib/settings'
 import type {
   AnswerLogEntry,
   AnswerOutcome,
+  LeaderboardEntry,
   ResultSubmission,
   StageReport,
   StageStats,
+  StudentName,
 } from '@/types'
 
 export const dynamic = 'force-dynamic'
 
 /* ------------------------------------------------------------------ */
-/* دریافت کارنامهٔ پایان آزمون و فرستادن آن به ایمیل مدیر              */
+/* دریافت کارنامهٔ پایان آزمون، ثبت امتیاز در جدول برترین‌ها و          */
+/* فرستادن کارنامه به ایمیل مدیر                                       */
 /*                                                                     */
 /* این تنها مسیر نوشتنیِ بدون ورود مدیر در برنامه است؛ پس:             */
 /*  • فقط POST و فقط همین مسیر (در میان‌افزار باز شده است)             */
 /*  • اعتبارسنجی سخت‌گیرانهٔ بدنه و سقف طول                          */
 /*  • شناسهٔ سؤال‌ها باید واقعاً در دیتابیس وجود داشته باشند            */
 /*  • محدودکنندهٔ نرخ ساده (بازدارنده، نه تضمین)                        */
-/*  • هیچ داده‌ای ذخیره نمی‌شود؛ فقط ایمیل فرستاده می‌شود               */
+/*  • تنها چیزی که ذخیره می‌شود ردیف همان کاربر در جدول تازهٔ leaderboard */
+/*    است؛ هیچ جدول یا دادهٔ دیگری تغییر نمی‌کند.                       */
 /* ------------------------------------------------------------------ */
 
 const OUTCOMES = new Set<string>(['first', 'second', 'wrong', 'timeout'])
@@ -136,18 +141,34 @@ function parseAnswers(raw: unknown): AnswerLogEntry[] | null {
   return out
 }
 
+function parseStudent(raw: unknown): StudentName | string {
+  if (!raw || typeof raw !== 'object') {
+    return 'اطلاعات دانشجو (نام، نام خانوادگی، نام کاربری، جنسیت و سن) ارسال نشده است.'
+  }
+  const student = raw as Record<string, unknown>
+  const firstName = typeof student.firstName === 'string' ? student.firstName.trim() : ''
+  const lastName = typeof student.lastName === 'string' ? student.lastName.trim() : ''
+  if (!firstName || firstName.length > MAX_NAME) return 'نام نامعتبر است.'
+  if (!lastName || lastName.length > MAX_NAME) return 'نام خانوادگی نامعتبر است.'
+
+  const username =
+    typeof student.username === 'string' ? normalizeUsername(student.username) : ''
+  const usernameIssue = validateUsername(username)
+  if (usernameIssue) return usernameIssue
+
+  if (!isSex(student.sex)) return 'جنسیت نامعتبر است (فقط male یا female).'
+  if (!isValidAgeNumber(student.age)) return 'سن نامعتبر است (عدد صحیح بین ۱ تا ۱۲۰).'
+
+  return { firstName, lastName, username, sex: student.sex, age: student.age }
+}
+
 /** بدنهٔ خام → کارنامه، یا پیام خطای فارسی */
 function parseSubmission(body: unknown): ResultSubmission | string {
   if (!body || typeof body !== 'object') return 'بدنهٔ درخواست نامعتبر است.'
   const b = body as Record<string, unknown>
 
-  const studentRaw = b.student
-  if (!studentRaw || typeof studentRaw !== 'object') return 'نام و نام خانوادگی ارسال نشده است.'
-  const student = studentRaw as Record<string, unknown>
-  const firstName = typeof student.firstName === 'string' ? student.firstName.trim() : ''
-  const lastName = typeof student.lastName === 'string' ? student.lastName.trim() : ''
-  if (!firstName || firstName.length > MAX_NAME) return 'نام نامعتبر است.'
-  if (!lastName || lastName.length > MAX_NAME) return 'نام خانوادگی نامعتبر است.'
+  const student = parseStudent(b.student)
+  if (typeof student === 'string') return student
 
   const runId = typeof b.runId === 'string' ? b.runId.trim() : ''
   if (!runId || runId.length > MAX_RUN_ID) return 'شناسهٔ اجرا نامعتبر است.'
@@ -166,7 +187,7 @@ function parseSubmission(body: unknown): ResultSubmission | string {
       ? b.finishedAt
       : new Date().toISOString()
 
-  return { student: { firstName, lastName }, runId, overall, stages, answers, finishedAt }
+  return { student, runId, overall, stages, answers, finishedAt }
 }
 
 /* ------------------------------ مسیر ------------------------------- */
@@ -221,15 +242,41 @@ export async function POST(request: Request) {
   }
   seenRuns.set(parsed.runId, Date.now())
 
+  // ثبت/به‌روزرسانی جدول برترین‌ها — مستقل از تنظیم ایمیل، تا با هر پایان
+  // آزمون رتبه‌بندی به‌روز شود. خطای دیتابیس نباید بی‌صدا نادیده گرفته شود.
+  let leaderboard: LeaderboardEntry
+  try {
+    leaderboard = await upsertLeaderboard({
+      username: parsed.student.username,
+      firstName: parsed.student.firstName,
+      lastName: parsed.student.lastName,
+      sex: parsed.student.sex,
+      age: parsed.student.age,
+      overall: parsed.overall,
+    })
+  } catch (error) {
+    seenRuns.delete(parsed.runId)
+    console.error('[submit] ثبت امتیاز در جدول برترین‌ها ناموفق بود:', error)
+    return NextResponse.json(
+      { ok: false, sent: false, reason: 'leaderboard-failed' },
+      { status: 500 },
+    )
+  }
+
   const to = await getNotifyEmail()
   if (!to || !isValidEmail(to)) {
     console.warn('[submit] کارنامه دریافت شد اما نشانی گیرندهٔ نتیجه تنظیم نشده است.')
-    return NextResponse.json({ ok: true, sent: false, reason: 'no-recipient' })
+    return NextResponse.json({ ok: true, sent: false, reason: 'no-recipient', leaderboard })
   }
 
   const outcome = await sendResultEmail(parsed, to)
   if (!outcome.sent) {
     console.warn('[submit] ارسال ایمیل کارنامه ناموفق بود:', outcome.reason)
   }
-  return NextResponse.json({ ok: true, sent: outcome.sent, reason: outcome.reason })
+  return NextResponse.json({
+    ok: true,
+    sent: outcome.sent,
+    reason: outcome.reason,
+    leaderboard,
+  })
 }

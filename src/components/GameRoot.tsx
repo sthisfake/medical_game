@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useGameEngine } from '../hooks/useGameEngine'
+import { formToStudent } from '../lib/player'
 import type {
+  LeaderboardEntry,
   ResultSubmission,
   Stage,
   StageReport,
-  StudentName,
+  StudentForm,
   SubmitResponse,
 } from '../types'
 import { FinalScreen } from './FinalScreen'
@@ -18,15 +20,24 @@ import { StartScreen } from './StartScreen'
 /* ------------------------------------------------------------------ */
 /* بدنهٔ بازی — دادهٔ مراحل از سرور (دیتابیس) به اینجا می‌رسد          */
 /*                                                                     */
-/* نام کاربر فقط در حافظهٔ همین صفحه می‌ماند و هنگام رسیدن به صفحهٔ     */
-/* پایان (گذراندن موفق همهٔ مراحل) یک‌بار به /api/submit فرستاده می‌شود  */
-/* تا کارنامه به ایمیل مدیر برود. هیچ‌چیز در دیتابیس ذخیره نمی‌شود.     */
+/* مشخصات کاربر تا شروع در حافظهٔ همین صفحه می‌ماند؛ هنگام رسیدن به     */
+/* صفحهٔ پایان (گذراندن موفق همهٔ مراحل) یک‌بار به /api/submit فرستاده  */
+/* می‌شود تا امتیاز در جدول برترین‌ها ثبت و کارنامه به ایمیل مدیر برود. */
 /* ------------------------------------------------------------------ */
+
+const EMPTY_STUDENT: StudentForm = {
+  firstName: '',
+  lastName: '',
+  username: '',
+  sex: '',
+  age: '',
+}
 
 export function GameRoot({ stages }: { stages: Stage[] }) {
   const game = useGameEngine(stages)
-  const [student, setStudent] = useState<StudentName>({ firstName: '', lastName: '' })
+  const [student, setStudent] = useState<StudentForm>(EMPTY_STUDENT)
   const [mailSent, setMailSent] = useState(false)
+  const [leaderboardEntry, setLeaderboardEntry] = useState<LeaderboardEntry | null>(null)
   /** شمارهٔ اجرایی که کارنامه‌اش فرستاده شده — تا دوباره فرستاده نشود */
   const sentRunRef = useRef<number | null>(null)
 
@@ -37,14 +48,18 @@ export function GameRoot({ stages }: { stages: Stage[] }) {
     if (sentRunRef.current === runId) return // همین اجرا قبلاً فرستاده شده
     sentRunRef.current = runId
     setMailSent(false)
+    setLeaderboardEntry(null)
 
     const stageReports: StageReport[] = stages
       .map((stage, i) => ({ stage, stats: allStats[i] }))
       .filter((x) => x.stage.questions.length > 0 && !!x.stats)
       .map((x) => ({ order: x.stage.order, title: x.stage.title, stats: x.stats }))
 
+    const studentInfo = formToStudent(student)
+    if (!studentInfo) return
+
     const payload: ResultSubmission = {
-      student: { firstName: student.firstName.trim(), lastName: student.lastName.trim() },
+      student: studentInfo,
       runId: `${runId}-${Date.now()}`,
       overall,
       stages: stageReports,
@@ -60,7 +75,9 @@ export function GameRoot({ stages }: { stages: Stage[] }) {
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((data: SubmitResponse | null) => {
-        if (!cancelled && data?.sent) setMailSent(true)
+        if (cancelled) return
+        if (data?.sent) setMailSent(true)
+        if (data?.leaderboard) setLeaderboardEntry(data.leaderboard)
       })
       .catch(() => {
         /* ارسال ناموفق نباید تجربهٔ کاربر را خراب کند */
@@ -122,7 +139,9 @@ export function GameRoot({ stages }: { stages: Stage[] }) {
       return (
         <FinalScreen
           overall={game.overall}
+          username={student.username}
           mailSent={mailSent}
+          leaderboardEntry={leaderboardEntry}
           onRestart={game.startGame}
           onHome={game.backToStart}
         />
